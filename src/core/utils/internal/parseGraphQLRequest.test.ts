@@ -95,3 +95,81 @@ test('does not read the original request body', async () => {
   // is an internal operation that must not lock the body stream.
   expect(request.bodyUsed).toBe(false)
 })
+
+describe('multipart GraphQL request', () => {
+  const boundary = 'boundary123'
+
+  function buildMultipartRequest(mapJson: string): Request {
+    const body = [
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="operations"',
+      '',
+      JSON.stringify({
+        query: 'mutation UploadFile($file: Upload!) { upload(file: $file) }',
+        variables: { file: null },
+      }),
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="map"',
+      '',
+      mapJson,
+      `--${boundary}`,
+      'Content-Disposition: form-data; name="0"; filename="test.txt"',
+      'Content-Type: text/plain',
+      '',
+      'hello',
+      `--${boundary}--`,
+    ].join('\r\n')
+
+    return new Request('http://localhost/graphql', {
+      method: 'POST',
+      headers: {
+        'Content-Type': `multipart/form-data; boundary=${boundary}`,
+      },
+      body,
+    })
+  }
+
+  test('rejects prototype pollution via "__proto__" key in the map field', async () => {
+    const request = buildMultipartRequest(
+      JSON.stringify({ '0': ['__proto__.polluted'] }),
+    )
+
+    await expect(parseGraphQLRequest(request)).rejects.toThrow(
+      'Dangerous path key "__proto__"',
+    )
+  })
+
+  test('rejects prototype pollution via "constructor" key in the map field', async () => {
+    const request = buildMultipartRequest(
+      JSON.stringify({ '0': ['constructor.prototype.polluted'] }),
+    )
+
+    await expect(parseGraphQLRequest(request)).rejects.toThrow(
+      'Dangerous path key "constructor"',
+    )
+  })
+
+  test('rejects prototype pollution via "prototype" as last key in the map field', async () => {
+    const request = buildMultipartRequest(
+      JSON.stringify({ '0': ['constructor.prototype'] }),
+    )
+
+    await expect(parseGraphQLRequest(request)).rejects.toThrow(
+      'Dangerous path key "constructor"',
+    )
+  })
+
+  test('does not pollute Object.prototype via the map field', async () => {
+    // Ensure any previous pollution is not present.
+    expect(({} as any).polluted).toBeUndefined()
+
+    const request = buildMultipartRequest(
+      JSON.stringify({ '0': ['constructor.prototype.polluted'] }),
+    )
+
+    await expect(parseGraphQLRequest(request)).rejects.toThrow()
+
+    // Object.prototype must remain clean.
+    expect(({} as any).polluted).toBeUndefined()
+  })
+})

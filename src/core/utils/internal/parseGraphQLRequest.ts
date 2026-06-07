@@ -65,6 +65,18 @@ export type GraphQLMultipartRequestBody = {
   [fileName: string]: File
 }
 
+const DANGEROUS_KEYS = ['__proto__', 'constructor', 'prototype']
+
+function assertSafePath(keys: string[]): void {
+  for (const key of keys) {
+    if (DANGEROUS_KEYS.includes(key)) {
+      throw new Error(
+        `Dangerous path key "${key}" found in multipart map. This may be an attempt to perform prototype pollution.`,
+      )
+    }
+  }
+}
+
 function extractMultipartVariables<VariablesType extends GraphQLVariables>(
   variables: VariablesType,
   map: GraphQLParsedOperationsMap,
@@ -80,6 +92,9 @@ function extractMultipartVariables<VariablesType extends GraphQLVariables>(
     for (const dotPath of pathArray) {
       const [lastPath, ...reversedPaths] = dotPath.split('.').reverse()
       const paths = reversedPaths.reverse()
+
+      assertSafePath([...paths, lastPath])
+
       let target: Record<string, any> = operations
 
       for (const path of paths) {
